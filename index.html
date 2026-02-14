@@ -46,12 +46,40 @@ canvas{
   top:15px;
   left:50%;
   transform:translateX(-50%);
-  font-size:28px;
+  font-size:24px;
   color:#00ffcc;
   background:rgba(0,0,0,0.5);
   padding:6px 16px;
   border-radius:10px;
   z-index:10;
+  display:flex;
+  gap:30px;
+}
+
+.player-score{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+}
+
+.player-label{
+  font-size:14px;
+  opacity:0.8;
+}
+
+#gameOver{
+  position:absolute;
+  top:50%;
+  left:50%;
+  transform:translate(-50%, -50%);
+  font-size:48px;
+  color:#00ffcc;
+  background:rgba(0,0,0,0.9);
+  padding:30px 60px;
+  border-radius:20px;
+  z-index:20;
+  display:none;
+  text-align:center;
 }
 </style>
 </head>
@@ -59,7 +87,17 @@ canvas{
 <body>
 
 <div class="game-container">
-  <div id="score">Score: 0</div>
+  <div id="score">
+    <div class="player-score">
+      <div class="player-label">Player 1 (Kiri)</div>
+      <div id="score1">0</div>
+    </div>
+    <div class="player-score">
+      <div class="player-label">Player 2 (Kanan)</div>
+      <div id="score2">0</div>
+    </div>
+  </div>
+  <div id="gameOver"></div>
   <video id="video" autoplay playsinline></video>
   <canvas id="canvas"></canvas>
 </div>
@@ -74,15 +112,21 @@ import {
 const video = document.getElementById("video");
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
-const scoreText = document.getElementById("score");
+const score1Text = document.getElementById("score1");
+const score2Text = document.getElementById("score2");
+const gameOverText = document.getElementById("gameOver");
 
 canvas.width = 800;
 canvas.height = 600;
 
-let score = 0;
+let score1 = 0;
+let score2 = 0;
 let objects = [];
-let palmX = null, palmY = null;
+let palm1X = null, palm1Y = null;
+let palm2X = null, palm2Y = null;
 const palmRadius = 60;
+let gameActive = true;
+const winScore = 15;
 
 // ===== ASSET LIST =====
 const images = [
@@ -111,6 +155,7 @@ function playRandomSound(){
 
 // ===== SPAWN OBJECT =====
 setInterval(()=>{
+  if(!gameActive) return;
   const img = imageCache[Math.floor(Math.random()*imageCache.length)];
   objects.push({
     x: Math.random() * (canvas.width - 40) + 20,
@@ -136,25 +181,49 @@ const handLandmarker = await HandLandmarker.createFromOptions(vision,{
     modelAssetPath:
       "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
   },
-  numHands:1,
+  numHands:2,
   runningMode:"VIDEO"
 });
 
 // ===== DRAW LOOP =====
 function draw(){
+  if(!gameActive) return;
+  
   ctx.clearRect(0,0,canvas.width,canvas.height);
 
   objects.forEach((o,i)=>{
     o.y += o.speed;
     ctx.drawImage(o.img, o.x-o.size/2, o.y-o.size/2, o.size, o.size);
 
-    if(palmX !== null){
-      const d = Math.hypot(o.x-palmX, o.y-palmY);
-      if(d < o.size/2 + palmRadius){
-        score++;
-        scoreText.innerText = "Score: " + score;
+    // Check collision with Player 1
+    if(palm1X !== null){
+      const d1 = Math.hypot(o.x-palm1X, o.y-palm1Y);
+      if(d1 < o.size/2 + palmRadius){
+        score1++;
+        score1Text.innerText = score1;
         playRandomSound();
         objects.splice(i,1);
+        
+        if(score1 >= winScore){
+          endGame(1);
+        }
+        return;
+      }
+    }
+
+    // Check collision with Player 2
+    if(palm2X !== null){
+      const d2 = Math.hypot(o.x-palm2X, o.y-palm2Y);
+      if(d2 < o.size/2 + palmRadius){
+        score2++;
+        score2Text.innerText = score2;
+        playRandomSound();
+        objects.splice(i,1);
+        
+        if(score2 >= winScore){
+          endGame(2);
+        }
+        return;
       }
     }
 
@@ -163,17 +232,33 @@ function draw(){
     }
   });
 
-  // palm indicator
-  if(palmX !== null){
+  // palm indicator Player 1 (red)
+  if(palm1X !== null){
     ctx.beginPath();
-    ctx.arc(palmX, palmY, palmRadius, 0, Math.PI*2);
+    ctx.arc(palm1X, palm1Y, palmRadius, 0, Math.PI*2);
     ctx.strokeStyle = "red";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  // palm indicator Player 2 (blue)
+  if(palm2X !== null){
+    ctx.beginPath();
+    ctx.arc(palm2X, palm2Y, palmRadius, 0, Math.PI*2);
+    ctx.strokeStyle = "blue";
     ctx.lineWidth = 3;
     ctx.stroke();
   }
 
   requestAnimationFrame(draw);
 }
+
+function endGame(winner){
+  gameActive = false;
+  gameOverText.innerText = `Player ${winner} Menang!\nScore: ${winner === 1 ? score1 : score2}`;
+  gameOverText.style.display = "block";
+}
+
 draw();
 
 // ===== DETECTION LOOP =====
@@ -181,31 +266,70 @@ async function detect(){
   if(video.readyState >= 2){
     const result = handLandmarker.detectForVideo(video, performance.now());
 
-    if(result.landmarks.length){
-      const lm = result.landmarks[0];
-      const palmIdx=[0,5,9,13];
-
-      palmX = 0;
-      palmY = 0;
-      palmIdx.forEach(i=>{
-        palmX += (1 - lm[i].x) * canvas.width;
-        palmY += lm[i].y * canvas.height;
+    if(result.landmarks.length >= 1){
+      // Player 1 - tangan kiri (x > 0.5 di video asli, < 0.5 setelah mirror)
+      const hand1 = result.landmarks.find((lm, idx) => {
+        const avgX = lm.reduce((sum, p) => sum + p.x, 0) / lm.length;
+        return avgX < 0.5;
       });
 
-      palmX /= 4;
-      palmY /= 4;
+      if(hand1){
+        const palmIdx=[0,5,9,13];
+        palm1X = 0;
+        palm1Y = 0;
+        palmIdx.forEach(i=>{
+          palm1X += (1 - hand1[i].x) * canvas.width;
+          palm1Y += hand1[i].y * canvas.height;
+        });
+        palm1X /= 4;
+        palm1Y /= 4;
 
-      // skeleton merah
-      lm.forEach(p=>{
-        ctx.beginPath();
-        ctx.arc((1-p.x)*canvas.width, p.y*canvas.height, 4, 0, Math.PI*2);
-        ctx.fillStyle = "red";
-        ctx.fill();
+        // skeleton merah untuk Player 1
+        hand1.forEach(p=>{
+          ctx.beginPath();
+          ctx.arc((1-p.x)*canvas.width, p.y*canvas.height, 4, 0, Math.PI*2);
+          ctx.fillStyle = "red";
+          ctx.fill();
+        });
+      } else {
+        palm1X = null;
+        palm1Y = null;
+      }
+
+      // Player 2 - tangan kanan (x < 0.5 di video asli, > 0.5 setelah mirror)
+      const hand2 = result.landmarks.find((lm, idx) => {
+        const avgX = lm.reduce((sum, p) => sum + p.x, 0) / lm.length;
+        return avgX >= 0.5;
       });
+
+      if(hand2){
+        const palmIdx=[0,5,9,13];
+        palm2X = 0;
+        palm2Y = 0;
+        palmIdx.forEach(i=>{
+          palm2X += (1 - hand2[i].x) * canvas.width;
+          palm2Y += hand2[i].y * canvas.height;
+        });
+        palm2X /= 4;
+        palm2Y /= 4;
+
+        // skeleton biru untuk Player 2
+        hand2.forEach(p=>{
+          ctx.beginPath();
+          ctx.arc((1-p.x)*canvas.width, p.y*canvas.height, 4, 0, Math.PI*2);
+          ctx.fillStyle = "blue";
+          ctx.fill();
+        });
+      } else {
+        palm2X = null;
+        palm2Y = null;
+      }
 
     }else{
-      palmX = null;
-      palmY = null;
+      palm1X = null;
+      palm1Y = null;
+      palm2X = null;
+      palm2Y = null;
     }
   }
   requestAnimationFrame(detect);
